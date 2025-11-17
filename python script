@@ -1,0 +1,189 @@
+import streamlit as st
+import numpy as np
+from PIL import Image
+from tensorflow.keras.models import load_model
+from gtts import gTTS
+import tempfile
+import os
+
+# ==========================
+#  General Settings
+# ==========================
+
+# Path to the trained model (change it to your actual model path)
+MODEL_PATH = "models/arabic_sign_letters.h5"
+
+# List of letters according to the class order used during training
+# Make sure this order matches exactly the labels you used in your dataset
+CLASS_NAMES = [
+    "ا", "ب", "ت", "ث", "ج", "ح", "خ",
+    "د", "ذ", "ر", "ز", "س", "ش", "ص",
+    "ض", "ط", "ظ", "ع", "غ", "ف", "ق",
+    "ك", "ل", "م", "ن", "هـ", "و", "ي"
+]
+
+
+# ==========================
+#  Load Model
+# ==========================
+
+@st.cache_resource
+def load_sign_model():
+    """Load and cache the trained sign language model."""
+    model = load_model(MODEL_PATH)
+    return model
+
+
+# ==========================
+#  Image Pre-processing
+# ==========================
+
+def preprocess_image(pil_image, target_size=(64, 64)):
+    """
+    Convert a PIL image into a NumPy array ready for the model:
+    - Resize to target_size
+    - Convert to RGB
+    - Normalize to [0, 1]
+    - Add batch dimension
+    """
+    img = pil_image.convert("RGB")
+    img = img.resize(target_size)
+    arr = np.array(img, dtype="float32") / 255.0
+    arr = np.expand_dims(arr, axis=0)  # shape: (1, h, w, 3)
+    return arr
+
+
+# ==========================
+#  Prediction Function
+# ==========================
+
+def predict_letter(pil_image):
+    """
+    Use the loaded model to predict the sign letter from a PIL image.
+    Returns:
+        letter (str): predicted letter
+        confidence (float): prediction confidence score
+    """
+    model = load_sign_model()
+    input_data = preprocess_image(pil_image)
+    preds = model.predict(input_data)[0]  # shape: (num_classes,)
+    idx = int(np.argmax(preds))
+    confidence = float(preds[idx])
+    letter = CLASS_NAMES[idx]
+    return letter, confidence
+
+
+# ==========================
+#  Text-to-Speech (Arabic)
+# ==========================
+
+def text_to_speech_ar(text: str) -> str:
+    """
+    Convert Arabic text to speech using gTTS.
+    Returns:
+        path (str): path to the temporary mp3 file.
+    Note:
+        The environment running this script must have internet access.
+    """
+    tts = gTTS(text=text, lang="ar")
+    tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".mp3")
+    tts.write_to_fp(tmp_file)
+    tmp_file.flush()
+    tmp_file.close()
+    return tmp_file.name
+
+
+# ==========================
+#  (Optional) Example Hook for Using an External API with API KEY
+# ==========================
+# For example, if you want to use OpenAI Vision or any other external service
+# instead of a local TensorFlow model, you can implement it here:
+#
+# import base64
+# from openai import OpenAI
+# client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+#
+# def predict_with_api(pil_image):
+#     """
+#     Example placeholder for prediction using an external API.
+#     Steps could be:
+#         1) Convert image to base64.
+#         2) Send it to the API endpoint.
+#         3) Parse the response and return the predicted letter.
+#     """
+#     pass
+#
+# Currently, this app only uses the local model via predict_letter().
+
+
+# ==========================
+#  Streamlit Web UI
+# ==========================
+
+def main():
+    st.set_page_config(
+        page_title="مترجم الحروف للغة الإشارة العربية",
+        page_icon="🤟",
+        layout="centered"
+    )
+
+    st.title("🤟 مترجم الحروف للغة الإشارة العربية")
+    st.write(
+        "ارفع يدك أمام الكاميرا وهي تسوي حرف واحد من حروف لغة الإشارة العربية، "
+        "ثم التقط صورة وخلي النموذج يتعرّف على الحرف."
+    )
+
+    st.markdown("---")
+    st.subheader("الإعدادات")
+
+    # Option: read the predicted letter aloud or not
+    read_aloud = st.checkbox("قراءة الحرف صوتياً (Text-to-Speech)", value=True)
+
+    st.markdown("---")
+    st.subheader("الكاميرا")
+
+    st.write("١) اضغط على الزر تحت لفتح الكاميرا.\n"
+             "٢) سوِّ إشارة الحرف.\n"
+             "٣) التقط الصورة.")
+
+    # Streamlit camera component
+    img_file = st.camera_input("التقط صورة للإشارة")
+
+    predicted_letter_placeholder = st.empty()
+    confidence_placeholder = st.empty()
+    audio_placeholder = st.empty()
+
+    if img_file is not None:
+        # Show captured image
+        pil_image = Image.open(img_file)
+        st.image(pil_image, caption="الصورة الملتقطة", use_column_width=True)
+
+        # Prediction button
+        if st.button("🔍 تعرّف على الحرف"):
+            with st.spinner("جاري التعرف على الحرف ..."):
+                letter, confidence = predict_letter(pil_image)
+
+            predicted_letter_placeholder.success(
+                f"الحرف المتوقع: **{letter}**"
+            )
+            confidence_placeholder.info(
+                f"نسبة الثقة: {confidence * 100:.2f}%"
+            )
+
+            # Play TTS if enabled
+            if read_aloud:
+                try:
+                    audio_path = text_to_speech_ar(letter)
+                    audio_placeholder.audio(audio_path, format="audio/mp3", autoplay=True)
+                except Exception as e:
+                    st.error(f"حدث خطأ في توليد الصوت: {e}")
+
+    st.markdown("---")
+    st.caption(
+        "Note: Make sure the CLASS_NAMES order matches your training labels "
+        "and adjust the image size in preprocess_image to match your model input."
+    )
+
+
+if __name__ == "__main__":
+    main()
